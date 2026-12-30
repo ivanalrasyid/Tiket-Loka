@@ -1,0 +1,235 @@
+{
+  "name": "TiketLoka - Order Paid Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Panduan Setup Workflow TiketLoka\n\n1. **Webhook URL**: Salin Production URL dari node `Webhook Order Paid` lalu tempel ke variabel `N8N_WEBHOOK_URL` di `.env.local` aplikasi Next.js.\n2. **Email SMTP / Gmail**: Buka node `Send Email E-Ticket`, hubungkan kredensial SMTP (mis. Gmail App Password), dan ganti `fromEmail`.\n3. **Google Sheets**: Buat spreadsheet dengan header baris 1:\n   `order_code | event_title | customer_name | customer_email | customer_phone | quantity | total_amount | total_formatted | payment_status | payment_type | ticket_codes | paid_at | trigger_source`\n   Lalu pilih dokumen & sheet pada node `Log to Google Sheets`.\n4. **Telegram**: Hubungkan Bot Token dari `@BotFather` pada node `Send Telegram Alert` dan ganti `YOUR_TELEGRAM_CHAT_ID` dengan Chat ID grup/admin.\n5. **Aktifkan Workflow**: Ubah toggle di pojok kanan atas dari Inactive ke **Active**.\n6. *(Opsional)* Validasi header keamanan `x-tiketloka-webhook-secret` jika `N8N_WEBHOOK_SECRET` diisi di `.env.local`.",
+        "height": 340,
+        "width": 520,
+        "color": 5
+      },
+      "id": "b1a2c3d4-0001-4000-8000-000000000001",
+      "name": "Panduan Konfigurasi",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        180,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "tiketloka-order-paid",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "b1a2c3d4-0002-4000-8000-000000000002",
+      "name": "Webhook Order Paid",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        540
+      ],
+      "webhookId": "tiketloka-order-paid"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json;\nconst payload = raw.body ?? raw;\n\nconst order = payload.order ?? {};\nconst customer = payload.customer ?? {};\nconst eventDetail = payload.event_detail ?? {};\nconst links = payload.links ?? {};\n\nconst escapeHtml = (value) =>\n  String(value ?? '')\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;')\n    .replace(/\"/g, '&quot;')\n    .replace(/'/g, '&#39;');\n\nconst amountNum = Number(order.total_amount ?? 0);\nconst totalFormatted = amountNum === 0\n  ? 'Gratis (Rp0)'\n  : 'Rp' + amountNum.toLocaleString('id-ID');\n\nconst formatDateId = (iso) => {\n  if (!iso) return '-';\n  try {\n    return new Date(iso).toLocaleString('id-ID', {\n      day: '2-digit',\n      month: 'short',\n      year: 'numeric',\n      hour: '2-digit',\n      minute: '2-digit',\n      timeZone: 'Asia/Jakarta',\n    }) + ' WIB';\n  } catch {\n    return String(iso);\n  }\n};\n\nconst ticketCodes = Array.isArray(order.ticket_codes) ? order.ticket_codes : [];\nconst ticketCodesText = ticketCodes.length > 0 ? ticketCodes.join(', ') : '-';\nconst ticketListHtml = ticketCodes.length > 0\n  ? ticketCodes.map((code) => `<li style=\"font-family:monospace;font-weight:700;padding:6px 10px;background:#0f172a;color:#fff;border-radius:8px;display:inline-block;margin:4px 6px 4px 0;\">${escapeHtml(code)}</li>`).join('')\n  : '<li style=\"color:#64748b;\">Kode tiket sedang disiapkan</li>';\n\nconst eventDateLabel = formatDateId(eventDetail.event_date);\nconst paidAtLabel = formatDateId(order.paid_at ?? payload.triggered_at);\nconst orderCheckUrl = String(links.order_check_url ?? '#');\n\nconst emailSubject = `[TiketLoka] E-Ticket & Invoice ${order.order_code ?? ''} — ${eventDetail.title ?? 'Event'}`;\n\nconst emailHtml = `\n<!DOCTYPE html>\n<html lang=\"id\">\n<head><meta charset=\"UTF-8\" /></head>\n<body style=\"margin:0;padding:24px;background:#f7f8fa;font-family:Arial,Helvetica,sans-serif;color:#0f172a;\">\n  <div style=\"max-width:600px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;\">\n    <div style=\"background:#0f172a;padding:24px 28px;color:#ffffff;\">\n      <div style=\"font-size:20px;font-weight:800;letter-spacing:-0.5px;\">Tiket<span style=\"color:#ff7456;\">Loka</span></div>\n      <div style=\"font-size:12px;color:#cbd5e1;margin-top:4px;\">Konfirmasi Pembayaran & E-Ticket Digital</div>\n    </div>\n    <div style=\"padding:28px;\">\n      <p style=\"margin:0 0 12px;font-size:15px;\">Halo <strong>${escapeHtml(customer.name || 'Pembeli')}</strong>,</p>\n      <p style=\"margin:0 0 20px;font-size:14px;color:#475569;line-height:1.6;\">Pembayaran Anda telah kami terima dan berstatus <strong style=\"color:#059669;\">${escapeHtml(order.payment_status || 'PAID')}</strong>. Berikut detail pesanan dan kode E-Ticket Anda:</p>\n      <div style=\"background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:16px;margin-bottom:20px;\">\n        <table style=\"width:100%;border-collapse:collapse;font-size:13px;\">\n          <tr><td style=\"padding:5px 0;color:#64748b;\">Kode Pesanan</td><td style=\"padding:5px 0;text-align:right;font-family:monospace;font-weight:700;\">${escapeHtml(order.order_code)}</td></tr>\n          <tr><td style=\"padding:5px 0;color:#64748b;\">Event</td><td style=\"padding:5px 0;text-align:right;font-weight:700;\">${escapeHtml(eventDetail.title)}</td></tr>\n          <tr><td style=\"padding:5px 0;color:#64748b;\">Jadwal</td><td style=\"padding:5px 0;text-align:right;\">${escapeHtml(eventDateLabel)}</td></tr>\n          <tr><td style=\"padding:5px 0;color:#64748b;\">Lokasi</td><td style=\"padding:5px 0;text-align:right;\">${escapeHtml(eventDetail.venue)}, ${escapeHtml(eventDetail.city)}</td></tr>\n          <tr><td style=\"padding:5px 0;color:#64748b;\">Jumlah Tiket</td><td style=\"padding:5px 0;text-align:right;\">${escapeHtml(order.quantity)} tiket</td></tr>\n          <tr><td style=\"padding:5px 0;color:#64748b;\">Metode Bayar</td><td style=\"padding:5px 0;text-align:right;\">${escapeHtml(order.payment_type || '-')}</td></tr>\n          <tr style=\"border-top:1px dashed #cbd5e1;\"><td style=\"padding:10px 0 2px;font-weight:700;\">Total Dibayar</td><td style=\"padding:10px 0 2px;text-align:right;font-size:16px;font-weight:800;color:#ff5a36;\">${escapeHtml(totalFormatted)}</td></tr>\n        </table>\n      </div>\n      <div style=\"margin-bottom:22px;\">\n        <div style=\"font-size:12px;font-weight:700;color:#475569;text-transform:uppercase;margin-bottom:8px;\">Kode E-Ticket Anda</div>\n        <ul style=\"list-style:none;padding:0;margin:0;\">${ticketListHtml}</ul>\n      </div>\n      <a href=\"${escapeHtml(orderCheckUrl)}\" style=\"display:inline-block;background:#ff5a36;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:12px 22px;border-radius:10px;\">Buka & Cetak E-Ticket QR</a>\n      <p style=\"margin:24px 0 0;font-size:12px;color:#94a3b8;\">Waktu konfirmasi: ${escapeHtml(paidAtLabel)} · Sumber: ${escapeHtml(payload.trigger_source || 'midtrans_webhook')}</p>\n    </div>\n  </div>\n</body>\n</html>\n`;\n\nconst conflictWarning = order.stock_conflict\n  ? '\\n\\n⚠️ <b>PERHATIAN STOCK CONFLICT:</b> Pembayaran masuk saat kuota event habis. Segera tindak lanjuti refund!'\n  : '';\n\nconst telegramMessage = [\n  '🎟️ <b>TiketLoka — Pembayaran Lunas!</b>',\n  '',\n  `<b>Order:</b> <code>${escapeHtml(order.order_code)}</code>`,\n  `<b>Event:</b> ${escapeHtml(eventDetail.title)}`,\n  `<b>Pembeli:</b> ${escapeHtml(customer.name)} (${escapeHtml(customer.email)})`,\n  `<b>HP:</b> ${escapeHtml(customer.phone)}`,\n  `<b>Jumlah:</b> ${escapeHtml(order.quantity)} tiket`,\n  `<b>Total:</b> <b>${escapeHtml(totalFormatted)}</b> (${escapeHtml(order.payment_type || '-')})`,\n  `<b>E-Ticket:</b> <code>${escapeHtml(ticketCodesText)}</code>`,\n  `<b>Waktu:</b> ${escapeHtml(paidAtLabel)}`,\n  `<b>Trigger:</b> ${escapeHtml(payload.trigger_source || 'midtrans_webhook')}`,\n].join('\\n') + conflictWarning;\n\nreturn [\n  {\n    json: {\n      event_name: payload.event ?? 'order.paid',\n      trigger_source: payload.trigger_source ?? 'midtrans_webhook',\n      order_code: order.order_code ?? '',\n      payment_status: order.payment_status ?? 'PENDING',\n      payment_type: order.payment_type ?? '-',\n      quantity: Number(order.quantity ?? 0),\n      total_amount: amountNum,\n      total_formatted: totalFormatted,\n      ticket_codes: ticketCodesText,\n      stock_conflict: Boolean(order.stock_conflict),\n      paid_at: paidAtLabel,\n      customer_name: customer.name ?? '',\n      customer_email: customer.email ?? '',\n      customer_phone: customer.phone ?? '',\n      event_title: eventDetail.title ?? '',\n      event_city: eventDetail.city ?? '',\n      order_check_url: orderCheckUrl,\n      email_subject: emailSubject,\n      email_html: emailHtml,\n      telegram_message: telegramMessage,\n    },\n  },\n];"
+      },
+      "id": "b1a2c3d4-0003-4000-8000-000000000003",
+      "name": "Format Invoice & Messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-paid-status",
+              "leftValue": "={{ $json.payment_status }}",
+              "rightValue": "PAID",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b1a2c3d4-0004-4000-8000-000000000004",
+      "name": "Is Order PAID?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        740,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "no-reply@tiketloka.id",
+        "toEmail": "={{ $json.customer_email }}",
+        "subject": "={{ $json.email_subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.email_html }}",
+        "options": {}
+      },
+      "id": "b1a2c3d4-0005-4000-8000-000000000005",
+      "name": "Send Email E-Ticket",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1040,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Orders",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "order_code": "={{ $json.order_code }}",
+            "event_title": "={{ $json.event_title }}",
+            "customer_name": "={{ $json.customer_name }}",
+            "customer_email": "={{ $json.customer_email }}",
+            "customer_phone": "={{ $json.customer_phone }}",
+            "quantity": "={{ $json.quantity }}",
+            "total_amount": "={{ $json.total_amount }}",
+            "total_formatted": "={{ $json.total_formatted }}",
+            "payment_status": "={{ $json.payment_status }}",
+            "payment_type": "={{ $json.payment_type }}",
+            "ticket_codes": "={{ $json.ticket_codes }}",
+            "paid_at": "={{ $json.paid_at }}",
+            "trigger_source": "={{ $json.trigger_source }}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "b1a2c3d4-0006-4000-8000-000000000006",
+      "name": "Log to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1040,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "={{ $json.telegram_message }}",
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        }
+      },
+      "id": "b1a2c3d4-0007-4000-8000-000000000007",
+      "name": "Send Telegram Alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1040,
+        740
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "b1a2c3d4-0008-4000-8000-000000000008",
+      "name": "Skip Non-PAID Event",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1040,
+        940
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook Order Paid": {
+      "main": [
+        [
+          {
+            "node": "Format Invoice & Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Invoice & Messages": {
+      "main": [
+        [
+          {
+            "node": "Is Order PAID?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Order PAID?": {
+      "main": [
+        [
+          {
+            "node": "Send Email E-Ticket",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log to Google Sheets",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Telegram Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skip Non-PAID Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
